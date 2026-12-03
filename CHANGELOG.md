@@ -16,6 +16,7 @@
   and desktop smoke test in the cross-platform workflow.
 
 ### Added
+- Attest and verify exact tested main-branch candidates with signed build provenance.
 - Build a checksummed pre-deploy candidate from the checked-out Git tree, install
   and test that exact archive on Linux and Windows, and expose one required gate.
 

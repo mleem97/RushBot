@@ -21,19 +21,29 @@ jobs:
     name: Build candidate
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      sha256: ${{ steps.archive.outputs.sha256 }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - name: Validate shell entry points
         run: |
           bash -n install.sh
           bash -n launch_gui.sh
       - name: Archive the exact checked-out Git tree
+        id: archive
         run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           mkdir -p dist
           git archive --format=zip --prefix="RushBot Candidate/" -o dist/rushbot.zip HEAD
           cd dist
           sha256sum rushbot.zip > rushbot.zip.sha256
-      - uses: actions/upload-artifact@v6
+          read -r sha256 _ < rushbot.zip.sha256
+          printf 'sha256=%s\n' "$sha256" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        id: upload
         with:
           name: candidate
           path: dist/rushbot.zip*
@@ -56,18 +66,21 @@ jobs:
       run:
         working-directory: RushBot Candidate
     steps:
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
-          name: candidate
+          artifact-ids: ${{ needs.package.outputs.artifact-id }}
+          merge-multiple: true
           path: candidate-files
       - name: Verify the candidate digest and unpack
         working-directory: .
         shell: bash
+        env:
+          EXPECTED_SHA256: ${{ needs.package.outputs.sha256 }}
         run: |
-          python -c "from hashlib import sha256; from pathlib import Path; archive = Path('candidate-files/rushbot.zip'); expected = archive.with_suffix('.zip.sha256').read_text().split()[0]; raise SystemExit(sha256(archive.read_bytes()).hexdigest() != expected)"
+          python -c "import os; from hashlib import sha256; from pathlib import Path; archive = Path('candidate-files/rushbot.zip'); expected = archive.with_suffix('.zip.sha256').read_text().split()[0]; raise SystemExit(sha256(archive.read_bytes()).hexdigest() != expected or expected != os.environ['EXPECTED_SHA256'])"
           python -m zipfile -e candidate-files/rushbot.zip .
       - name: Install Linux smoke-test tools
         if: runner.os == 'Linux'
@@ -105,7 +118,7 @@ jobs:
         run: .bot_env\Scripts\python.exe scripts\verify.py
       - name: Upload coverage and test results
         if: always()
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: reports-${{ matrix.os }}-py${{ matrix.python-version }}
           path: |
@@ -129,3 +142,53 @@ jobs:
         run: |
           printf 'Build: %s\nValidation: %s\n' "$PACKAGE_RESULT" "$TEST_RESULT"
           test "$PACKAGE_RESULT" = success && test "$TEST_RESULT" = success
+
+  attest:
+    name: Verify and attest main candidate
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'mleem97/RushBot'
+    needs: [package, gate]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      attestations: write
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          artifact-ids: ${{ needs.package.outputs.artifact-id }}
+          merge-multiple: true
+          path: candidate-files
+      - name: Check that the signed ZIP is the exact tested candidate
+        env:
+          EXPECTED_SHA256: ${{ needs.package.outputs.sha256 }}
+        working-directory: candidate-files
+        run: |
+          sha256sum --strict -c rushbot.zip.sha256
+          read -r actual _ < <(sha256sum rushbot.zip)
+          test "$actual" = "$EXPECTED_SHA256"
+      - name: Attest the checked candidate
+        id: provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: candidate-files/rushbot.zip
+      - name: Verify provenance against the main workflow and exact source commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
+        run: |
+          test -s "$BUNDLE"
+          gh attestation verify candidate-files/rushbot.zip \
+            --bundle "$BUNDLE" --repo "$GITHUB_REPOSITORY" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/ci.yml" \
+            --source-ref refs/heads/main --source-digest "$GITHUB_SHA" \
+            --predicate-type https://slsa.dev/provenance/v1 --deny-self-hosted-runners
+          cp "$BUNDLE" candidate-files/rushbot.attestation.jsonl
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: verified-main-candidate
+          path: |
+            candidate-files/rushbot.zip
+            candidate-files/rushbot.zip.sha256
+            candidate-files/rushbot.attestation.jsonl
+          if-no-files-found: error
