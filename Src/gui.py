@@ -1,10 +1,13 @@
 """Rush Royale Bot GUI."""
 from __future__ import annotations
 
+import argparse
 import configparser
 import os
+import sys
 import threading
 from pathlib import Path
+from queue import Empty, Queue
 from tkinter import *
 
 import numpy as np
@@ -17,18 +20,19 @@ CONFIG_PATH = REPO_ROOT / "config.ini"
 STARTUP_MESSAGE_PATH = REPO_ROOT / "Src" / "startup_message.txt"
 ALL_UNITS_DIR = REPO_ROOT / "all_units"
 
-os.chdir(REPO_ROOT)
 
 
 class RR_bot:
-    def __init__(self):
+    def __init__(self, *, smoke_test=False):
         self.stop_flag = False
         self.running = False
-        self.info_ready = threading.Event()
+        self.updates = Queue(maxsize=1)
+        self.bot_instance = None
         self.config = configparser.ConfigParser()
         self.config.read(CONFIG_PATH)
         self.root = create_base()
         self.frames = self.root.winfo_children()
+        self.root.protocol("WM_DELETE_WINDOW", self.close)
         self.ads_var, self.pve_var, self.mana_vars, self.floor = create_options(
             self.frames[0], self.config
         )
@@ -68,29 +72,51 @@ class RR_bot:
         self.frames[2].pack(padx=10, pady=10, side=BOTTOM, anchor=SW)
         self.frames[3].pack(padx=10, pady=10, side=LEFT, anchor=SW)
         self.logger.debug("GUI started!")
+        self.root.after(50, self.refresh)
+        if smoke_test:
+            self.root.after(150, self.close)
         self.root.mainloop()
 
-    def __exit__(self, exc_type, exc_value, traceback):
-        self.logger.info("Exiting GUI")
-        self.logger.handlers.clear()
-        for attribute in ("thread_run", "thread_init"):
-            thread = getattr(self, attribute, None)
-            if thread and thread.is_alive():
-                thread.join(timeout=5)
-        self.root.destroy()
+    def refresh(self):
         try:
-            self.bot_instance.client.stop()
-        except (AttributeError, RuntimeError):
+            values = self.updates.get_nowait()
+        except Empty:
             pass
+        else:
+            self.update_text(*values)
+        self.root.after(50, self.refresh)
+
+    def close(self):
+        self.stop_flag = True
+        if self.bot_instance is not None:
+            self.bot_instance.bot_stop = True
+        self.root.destroy()
 
     def start_command(self):
-        self.stop_flag = False
-        self.update_config()
         if self.running:
             return
+        try:
+            self.update_config()
+        except (OSError, ValueError, configparser.Error) as exc:
+            self.logger.error("Could not save configuration: %s", exc)
+            return
+        self.stop_flag = False
         self.running = True
-        self.thread_run = threading.Thread(target=self.start_bot, daemon=True)
+        self.thread_run = threading.Thread(target=self.run_bot, daemon=True)
         self.thread_run.start()
+
+    def run_bot(self):
+        try:
+            self.start_bot()
+        except Exception as exc:
+            self.logger.error("RushBot could not start: %s", exc, exc_info=True)
+        finally:
+            bot = self.bot_instance
+            if bot is not None:
+                bot.bot_stop = True
+                bot.stop_scrcpy()
+            self.bot_instance = None
+            self.running = False
 
     def update_config(self):
         floor_var = int(self.floor.get())
@@ -125,50 +151,49 @@ class RR_bot:
             if startup_message:
                 self.logger.info(startup_message)
         self.update_units()
+        if self.stop_flag:
+            return
         infos_ready = threading.Event()
-        self.bot_instance.bot_stop = False
         self.bot_instance.logger = self.logger
         self.bot_instance.config = self.config
         bot = self.bot_instance
-        thread_bot = threading.Thread(
-            target=bot_handler.bot_loop, args=(bot, infos_ready), daemon=True
-        )
+        def do_work():
+            try:
+                bot_handler.bot_loop(bot, infos_ready)
+            except Exception as exc:
+                self.logger.error("RushBot stopped: %s", exc, exc_info=True)
+            finally:
+                infos_ready.set()
+
+        thread_bot = threading.Thread(target=do_work, daemon=True)
         thread_bot.start()
-        while True:
-            infos_ready.wait(timeout=5)
-            self.update_text(
-                bot.combat_step,
-                bot.combat,
-                bot.output,
-                bot.grid_df,
-                bot.unit_series,
-                bot.merge_series,
-                bot.info,
-            )
-            infos_ready.clear()
+        while thread_bot.is_alive():
+            infos_ready.wait(timeout=0.25)
             if self.stop_flag:
-                self.bot_instance.bot_stop = True
-                self.logger.warning("Exiting main loop...")
-                thread_bot.join(timeout=10)
-                if (
-                    hasattr(self.bot_instance, "scrcpy_process")
-                    and self.bot_instance.scrcpy_process
-                ):
-                    self.bot_instance.stop_scrcpy()
-                self.logger.info("Bot stopped!")
-                self.logger.critical("Safe to close gui")
-                return
+                bot.bot_stop = True
+                continue
+            if not infos_ready.is_set():
+                continue
+            infos_ready.clear()
+            state = (bot.combat_step, bot.combat, bot.output, bot.grid_df,
+                     bot.unit_series, bot.merge_series, bot.info)
+            # If the GUI has not consumed the previous state, keep the newer one.
+            try:
+                self.updates.get_nowait()
+            except Empty:
+                pass
+            self.updates.put_nowait(state)
 
     def stop_bot(self):
-        self.running = False
         self.stop_flag = True
+        if self.bot_instance is not None:
+            self.bot_instance.bot_stop = True
         self.logger.info("Stopping bot!")
 
     def leave_game(self):
-        if hasattr(self, "bot_instance"):
-            threading.Thread(
-                target=self.bot_instance.restart_RR, args=(True,), daemon=True
-            ).start()
+        bot = self.bot_instance
+        if bot is not None:
+            threading.Thread(target=bot.restart_RR, args=(True,), daemon=True).start()
         else:
             self.logger.warning("Bot has not been started yet!")
 
@@ -266,5 +291,21 @@ def write_to_widget(root, text_box, text):
     root.update_idletasks()
 
 
+def main():
+    parser = argparse.ArgumentParser(description="Start the RushBot desktop application.")
+    parser.add_argument("--smoke-test", action="store_true",
+                        help="Open and close the GUI without contacting Android.")
+    args = parser.parse_args()
+    os.chdir(REPO_ROOT)
+    try:
+        RR_bot(smoke_test=args.smoke_test)
+    except TclError as exc:
+        print(f"Cannot open the RushBot GUI: {exc}", file=sys.stderr)
+        if sys.platform.startswith("linux") and not os.getenv("DISPLAY"):
+            print("Run from a desktop session with X11 or XWayland (DISPLAY).", file=sys.stderr)
+        return 1
+    return 0
+
+
 if __name__ == "__main__":
-    RR_bot()
+    raise SystemExit(main())

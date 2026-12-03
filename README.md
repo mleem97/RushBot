@@ -9,7 +9,7 @@ RushBot automates parts of Rush Royale through computer vision, a logistic-regre
 | Platform | Python | Device backend | Validation |
 |---|---:|---|---|
 | Windows 10/11 | 3.11-3.13 | Official Android Platform Tools (`adb.exe`) | CI matrix |
-| Linux | 3.11-3.13 | Official Android Platform Tools (`adb`) | CI matrix |
+| Linux | 3.11-3.14 | Official Android Platform Tools (`adb`) | CI matrix |
 
 The bot no longer depends on a third-party Python implementation of the ADB protocol. A small compatibility layer calls Google's official `adb` executable on both operating systems. This supports USB devices, emulators, and TCP/IP serials such as `192.168.1.20:5555`.
 
@@ -49,7 +49,13 @@ bash install.sh
 bash launch_gui.sh
 ```
 
-For the newest Platform Tools rather than the distribution package, download Google's current Linux archive and set `ADB_PATH` to its `adb` executable. See [Linux ADB setup](docs/linux-adb.md).
+Run the GUI from a desktop session with X11 or XWayland. To check just
+the app window without an Android device or game session, run
+`bash launch_gui.sh --smoke-test` (or prefix it with `xvfb-run -a` on a
+headless machine with Xvfb installed).
+
+For the newest Platform Tools rather than the distribution package, download Google's current Linux archive and set `ADB_PATH` to its `adb` executable. The installer and the GUI both honor this setting.
+See [Linux ADB setup](docs/linux-adb.md).
 
 ## Connect a device
 
@@ -110,7 +116,8 @@ python -m compileall -q Src tests
 python -m pytest -q
 ```
 
-GitHub Actions runs these checks on Windows and Linux with Python 3.11 and 3.13.
+GitHub Actions runs these checks on Windows and Linux with Python 3.11 and 3.13,
+and on Linux with Python 3.14. Linux jobs also check that the GUI opens in Xvfb.
 
 ## Configuration
 

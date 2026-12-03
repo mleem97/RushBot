@@ -10,67 +10,16 @@ import numpy as np
 import pandas as pd
 import logging
 import subprocess
-import shutil
-from subprocess import Popen, DEVNULL, PIPE
-from typing import Optional, Dict, Any, Tuple
+from subprocess import Popen, DEVNULL
 from pathlib import Path
 
-# Android ADB - Updated for pure-python-adb + scrcpy hybrid
-try:
-    from ppadb.client import Client as AdbClient
-    from ppadb.device import Device
-    ADB_AVAILABLE = True
-    
-    # Try to import scrcpy for enhanced screenshot capability
-    try:
-        import scrcpy
-        SCRCPY_AVAILABLE = True
-    except ImportError:
-        SCRCPY_AVAILABLE = False
-    
-    # Create constants for touch actions (replacing scrcpy const)
-    class TouchConstants:
-        ACTION_DOWN = 0
-        ACTION_UP = 1
-        KEYCODE_BACK = 4
-    
-    const = TouchConstants()
-except ImportError:
-    # Fallback for missing dependencies
-    class AdbClient:
-        def __init__(self, host='127.0.0.1', port=5037):
-            self.host = host
-            self.port = port
-        def devices(self):
-            return []
-    
-    class Device:
-        def __init__(self):
-            self.serial = None
-        def shell(self, command):
-            pass
-        def input_tap(self, x, y):
-            pass
-        def input_swipe(self, x1, y1, x2, y2, duration=1000):
-            pass
-    
-    class TouchConstants:
-        ACTION_DOWN = 0
-        ACTION_UP = 1
-        KEYCODE_BACK = 4
-    
-    ADB_AVAILABLE = False
-    SCRCPY_AVAILABLE = False
-    
-    const = TouchConstants()
-    ADB_AVAILABLE = False
-
-# Image processing
 import cv2
-# internal
+
 import bot_perception
 import port_scan
+from adb_backend import AdbError, AdbDevice, connect, find_scrcpy, list_devices
 
+KEYCODE_BACK = 4
 SLEEP_DELAY = 0.1
 
 
@@ -82,46 +31,25 @@ class Bot:
         self.logger = logging.getLogger('__main__')
         if device is None:
             device = port_scan.get_device()
+        elif device not in list_devices():
+            connect(device)
+            if device not in list_devices():
+                raise AdbError(f"ADB device {device!r} is not online.")
+
         if not device:
-            raise Exception("No device found!")
+            raise AdbError("No online Android device. Check adb devices -l and USB debugging.")
+
         self.device = device
         self.bot_id = self.device.split(':')[-1]
-        
-        # Initialize ADB client
-        self.adb_client = AdbClient()
-        self.adb_device = None
-        
-        # Initialize scrcpy process for screenshots
+        self.adb_device = AdbDevice(device)
         self.scrcpy_process = None
-        self.scrcpy_executable = self.find_scrcpy_executable()
-        
-        # Connect to device
-        devices = self.adb_client.devices()
-        for dev in devices:
-            if dev.serial == self.device:
-                self.adb_device = dev
-                break
-        
-        if not self.adb_device:
-            # Try to connect
-            self.shell(f'adb connect {self.device}')
-            devices = self.adb_client.devices()
-            for dev in devices:
-                if dev.serial == self.device:
-                    self.adb_device = dev
-                    break
-        
-        if not self.adb_device:
-            raise Exception(f"Could not connect to device {self.device}")
-            
-        # Launch application through ADB shell
-        self.adb_device.shell('monkey -p com.my.defense 1')
-        
-        # Check if 'bot_feed.png' exists
-        if not os.path.isfile(f'bot_feed_{self.bot_id}.png'):
-            self.getScreen()
-        self.screenRGB = cv2.imread(f'bot_feed_{self.bot_id}.png')
-        
+        self.scrcpy_executable = find_scrcpy()
+
+        launch = self.adb_device.shell('monkey -p com.my.defense 1')
+        if 'No activities found' in launch or 'Events injected: 0' in launch:
+            raise AdbError("Rush Royale could not be opened on the selected Android device.")
+
+        self.getScreen()
         self.logger.info('Connected to Android device via ADB')
         time.sleep(0.5)
 
@@ -131,24 +59,6 @@ class Bot:
         # Stop scrcpy process if running
         if self.scrcpy_process:
             self.stop_scrcpy()
-
-    def find_scrcpy_executable(self) -> Optional[str]:
-        """Find scrcpy executable in common locations"""
-        possible_paths = [
-            'scrcpy.exe',  # In PATH
-            r'C:\Program Files\scrcpy\scrcpy.exe',
-            r'C:\Program Files (x86)\scrcpy\scrcpy.exe',
-            r'.\scrcpy\scrcpy.exe',  # Local directory
-            r'.\bin\scrcpy.exe',
-        ]
-        
-        for path in possible_paths:
-            if shutil.which(path) or os.path.exists(path):
-                self.logger.info(f'Found scrcpy at: {path}')
-                return path
-        
-        self.logger.warning('scrcpy executable not found - will use ADB screencap fallback')
-        return None
 
     def start_scrcpy(self) -> bool:
         """Start scrcpy process for screen mirroring"""
@@ -191,22 +101,9 @@ class Bot:
             finally:
                 self.scrcpy_process = None
 
-    # Function to send ADB shell command
-    def shell(self, cmd):
-        if self.adb_device:
-            return self.adb_device.shell(cmd)
-        else:
-            # Fallback to system ADB
-            p = Popen(['adb', '-s', self.device, 'shell', cmd], stdout=DEVNULL, stderr=DEVNULL)
-            p.wait()
-
     # Send ADB to click screen
     def click(self, x, y, delay_mult=1):
-        if self.adb_device:
-            self.adb_device.input_tap(x, y)
-        else:
-            # Fallback to shell command
-            self.shell(f'input tap {x} {y}')
+        self.adb_device.input_tap(x, y)
         time.sleep(SLEEP_DELAY * delay_mult)
 
     # Click button coords offset and extra delay
@@ -223,112 +120,37 @@ class Bot:
         start_pos = boxes[start[0], start[1]] + offset
         end_pos = boxes[end[0], end[1]] + offset
         
-        if self.adb_device:
-            self.adb_device.input_swipe(start_pos[0], start_pos[1], end_pos[0], end_pos[1], 300)
-        else:
-            # Fallback to shell command
-            self.shell(f'input swipe {start_pos[0]} {start_pos[1]} {end_pos[0]} {end_pos[1]} 300')
+        self.adb_device.input_swipe(start_pos[0], start_pos[1], end_pos[0], end_pos[1], 300)
 
-    # Send key command
     def key_input(self, key):
-        if self.adb_device:
-            self.adb_device.input_keyevent(key)
-        else:
-            self.shell(f'input keyevent {key}')
+        self.adb_device.input_keyevent(key)
 
-    # Force restart the game through ADB, or spam 10 disconnects to abandon match
+    # Force restart the game through ADB.
     def restart_RR(self, quick_disconnect=False):
         if quick_disconnect:
-            for i in range(15):
-                if self.adb_device:
-                    self.adb_device.shell('monkey -p com.my.defense 1')
-                else:
-                    self.shell('monkey -p com.my.defense 1')  # disconnects really quick for unknown reasons
+            for _ in range(15):
+                self.adb_device.shell('monkey -p com.my.defense 1')
             return
-        # Force kill game through ADB shell
-        if self.adb_device:
-            self.adb_device.shell('am force-stop com.my.defense')
-        else:
-            self.shell('am force-stop com.my.defense')
+        self.adb_device.shell('am force-stop com.my.defense')
         time.sleep(2)
-        # Launch application through ADB shell
-        if self.adb_device:
-            self.adb_device.shell('monkey -p com.my.defense 1')
-        else:
-            self.shell('monkey -p com.my.defense 1')
+        self.adb_device.shell('monkey -p com.my.defense 1')
         time.sleep(10)  # wait for app to load
 
-    # Take screenshot of device screen and load pixel values
     def getScreen(self):
-        bot_id = self.device.split(':')[-1]
-        screenshot_path = f'bot_feed_{bot_id}.png'
-        
-        # Method 1: Try scrcpy executable screenshot (fastest, highest quality)
-        if self.scrcpy_executable and self._try_scrcpy_screenshot(screenshot_path):
-            self.logger.debug('Screenshot taken via scrcpy executable')
-        # Method 2: Try pure-python-adb (reliable)
-        elif self._try_adb_screenshot(screenshot_path):
-            self.logger.debug('Screenshot taken via pure-python-adb')
-        # Method 3: Fallback to shell ADB (last resort)
-        elif self._try_shell_screenshot(screenshot_path):
-            self.logger.debug('Screenshot taken via ADB shell')
-        else:
-            self.logger.error('All screenshot methods failed!')
-            return
-        
-        # Load screenshot and validate
+        """Read a fresh PNG through the selected ADB executable."""
+        png = self.adb_device.screencap()
+        if not png.startswith(b"\x89PNG\r\n\x1a\n"):
+            raise AdbError(f"Invalid screencap from Android device {self.device!r}.")
         try:
-            new_img = cv2.imread(screenshot_path)
-            if new_img is not None and new_img.shape[0] > 0 and new_img.shape[1] > 0:
-                self.screenRGB = new_img
-                self.logger.debug(f'Screenshot loaded successfully: {new_img.shape}')
-            else:
-                self.logger.warning(f'Invalid screenshot file: {screenshot_path}')
-        except Exception as e:
-            self.logger.error(f'Failed to load screenshot: {e}')
+            image = cv2.imdecode(np.frombuffer(png, dtype=np.uint8), cv2.IMREAD_COLOR)
+        except cv2.error as exc:
+            raise AdbError(f"Could not decode screencap from {self.device!r}.") from exc
+        if image is None:
+            raise AdbError(f"Could not decode screencap from {self.device!r}.")
 
-    def _try_scrcpy_screenshot(self, output_path: str) -> bool:
-        """Try taking screenshot using scrcpy executable"""
-        if not self.scrcpy_executable:
-            return False
-        try:
-            cmd = [
-                self.scrcpy_executable,
-                '--serial', self.device,
-                '--no-display',  # No window
-                '--record', output_path.replace('.png', '.mp4'),
-                '--time-limit', '1'  # Record for 1 second
-            ]
-            # Alternative: use scrcpy screenshot feature if available
-            cmd = ['adb', '-s', self.device, 'exec-out', 'screencap', '-p']
-            with open(output_path, 'wb') as f:
-                p = subprocess.run(cmd, stdout=f, stderr=DEVNULL, timeout=10)
-                return p.returncode == 0
-        except Exception:
-            return False
-
-    def _try_adb_screenshot(self, output_path: str) -> bool:
-        """Try taking screenshot using pure-python-adb"""
-        try:
-            if self.adb_device:
-                screencap = self.adb_device.screencap()
-                if screencap and len(screencap) > 1000:  # Reasonable size check
-                    with open(output_path, 'wb') as f:
-                        f.write(screencap)
-                    return True
-        except Exception as e:
-            self.logger.debug(f'ADB screencap failed: {e}')
-        return False
-
-    def _try_shell_screenshot(self, output_path: str) -> bool:
-        """Try taking screenshot using shell ADB command"""
-        try:
-            cmd = ['adb', '-s', self.device, 'exec-out', 'screencap', '-p']
-            with open(output_path, 'wb') as f:
-                p = subprocess.run(cmd, stdout=f, stderr=DEVNULL, timeout=10)
-                return p.returncode == 0
-        except Exception:
-            return False
+        Path(f"bot_feed_{self.bot_id}.png").write_bytes(png)
+        self.screenRGB = image
+        self.logger.debug("Screenshot loaded successfully: %s", image.shape)
 
     # Crop latest screenshot taken
     def crop_img(self, x, y, dx, dy, name='icon.png'):
@@ -715,7 +537,7 @@ class Bot:
                 button_pos = df_click['pos [X,Y]'].tolist()[0]
                 self.click_button(button_pos)
                 return df, 'menu'
-        self.key_input(const.KEYCODE_BACK)  # Force back
+        self.key_input(KEYCODE_BACK)  # Force back
         return df, 'lost'
 
     # Navigate and locate store refresh button from battle screen
@@ -783,7 +605,7 @@ class Bot:
                 self.click(870, 30)  # skip forward/click X
                 self.click(870, 100)  # click X playstore popup
                 if i > 5:
-                    self.key_input(const.KEYCODE_BACK)  # Force back
+                    self.key_input(KEYCODE_BACK)  # Force back
                 self.logger.info(f'AD TIME {i} {status}')
             # Restart game if can't escape ad
             self.restart_RR()

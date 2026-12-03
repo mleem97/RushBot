@@ -15,6 +15,9 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
         python-version: ["3.11", "3.13"]
+        include:
+          - os: ubuntu-latest
+            python-version: "3.14"
     runs-on: ${{ matrix.os }}
 
     steps:
@@ -23,7 +26,21 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
-      - name: Install dependencies
+      - name: Install Linux smoke-test tools
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth adb
+      - name: Install through the Linux launcher setup
+        if: runner.os == 'Linux'
+        env:
+          ADB_PATH: /usr/bin/adb
+          PYTHON_BIN: python
+        run: bash install.sh
+      - name: Smoke-test the Linux GUI without an Android device
+        if: runner.os == 'Linux'
+        run: xvfb-run -a bash launch_gui.sh --smoke-test
+      - name: Install test dependencies
         run: python -m pip install -r requirements-dev.txt
       - name: Compile Python sources
         run: python -m compileall -q Src tests

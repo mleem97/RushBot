@@ -8,4 +8,4 @@ if [[ ! -x .bot_env/bin/python ]]; then
   exit 1
 fi
 
-exec .bot_env/bin/python Src/gui.py
+exec .bot_env/bin/python Src/gui.py "$@"

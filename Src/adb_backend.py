@@ -27,7 +27,7 @@ def _resolve_candidate(value: str | os.PathLike[str] | None) -> Path | None:
     if not value:
         return None
     expanded = Path(value).expanduser()
-    if expanded.is_file():
+    if expanded.is_file() and os.access(expanded, os.X_OK):
         return expanded.resolve()
     located = shutil.which(str(value))
     return Path(located).resolve() if located else None
@@ -44,10 +44,9 @@ def find_adb() -> str:
         if candidate:
             return str(candidate)
 
-    for command in ("adb", "adb.exe"):
-        candidate = _resolve_candidate(command)
-        if candidate:
-            return str(candidate)
+    candidate = _resolve_candidate(_executable_name("adb"))
+    if candidate:
+        return str(candidate)
 
     adb_name = _executable_name("adb")
     candidates: list[Path] = [
@@ -87,8 +86,9 @@ def find_adb() -> str:
         )
 
     for candidate in candidates:
-        if candidate.is_file():
-            return str(candidate.resolve())
+        executable_path = _resolve_candidate(candidate)
+        if executable_path:
+            return str(executable_path)
 
     raise FileNotFoundError(
         "ADB was not found. Install Android SDK Platform Tools and make 'adb' "
@@ -103,10 +103,9 @@ def find_scrcpy() -> str | None:
         if candidate:
             return str(candidate)
 
-    for command in ("scrcpy", "scrcpy.exe"):
-        candidate = _resolve_candidate(command)
-        if candidate:
-            return str(candidate)
+    candidate = _resolve_candidate(_executable_name("scrcpy"))
+    if candidate:
+        return str(candidate)
 
     executable = _executable_name("scrcpy")
     for candidate in (
@@ -114,8 +113,9 @@ def find_scrcpy() -> str | None:
         REPO_ROOT / "scrcpy" / executable,
         REPO_ROOT / "bin" / executable,
     ):
-        if candidate.is_file():
-            return str(candidate.resolve())
+        executable_path = _resolve_candidate(candidate)
+        if executable_path:
+            return str(executable_path)
     return None
 
 

@@ -28,5 +28,6 @@ def test_find_adb_prefers_explicit_path(tmp_path, monkeypatch):
     adb_name = "adb.exe" if os.name == "nt" else "adb"
     adb = tmp_path / adb_name
     adb.write_text("", encoding="utf-8")
+    adb.chmod(0o755)
     monkeypatch.setenv("ADB_PATH", str(adb))
     assert Path(find_adb()) == adb.resolve()
