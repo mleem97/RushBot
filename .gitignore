@@ -18,3 +18,9 @@ config.ini
 .github/prompts
 *instructions.md
 *.prompt.md
+
+.coverage
+coverage.xml
+coverage.json
+junit.xml
+htmlcov/

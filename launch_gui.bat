@@ -12,10 +12,5 @@ if not exist "Src\gui.py" (
     exit /b 1
 )
 
-.bot_env\Scripts\python.exe Src\gui.py
-if errorlevel 1 (
-    echo.
-    echo RushBot exited with error code %ERRORLEVEL%.
-    pause
-)
-endlocal
+.bot_env\Scripts\python.exe Src\gui.py %*
+exit /b %ERRORLEVEL%

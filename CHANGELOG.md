@@ -12,3 +12,17 @@
   retried without reopening the app.
 - Replace the obsolete duplicate GitHub Actions workflow with a Linux installer
   and desktop smoke test in the cross-platform workflow.
+
+### Added
+
+- Verify dependency consistency, Python syntax, and branch-aware coverage in
+  the environment created by the platform installer; publish per-job reports.
+- Exercise installer and launcher failures, ADB transport, model recovery,
+  screen-to-grid processing, and representative offline GUI and game workflows.
+
+### Changed
+
+- Windows uses the same ADB lookup as Linux and passes launcher flags and exit
+  codes through to callers, without invoking a package manager.
+- Reject invalid port ranges and handle empty image-reference directories
+  without crashing recognition.

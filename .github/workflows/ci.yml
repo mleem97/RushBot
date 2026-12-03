@@ -2,23 +2,32 @@ name: Cross-platform CI
 
 on:
   push:
-    branches: [main]
+    branches:
+      - main
+      - fix/**
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: rushbot-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
+    name: ${{ matrix.os }} / Python ${{ matrix.python-version }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
-        python-version: ["3.11", "3.13"]
+        os: [ubuntu-24.04, windows-latest]
+        python-version: ["3.11", "3.12", "3.13"]
         include:
-          - os: ubuntu-latest
+          - os: ubuntu-24.04
             python-version: "3.14"
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
 
     steps:
       - uses: actions/checkout@v6
@@ -26,6 +35,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
+          cache-dependency-path: requirements*.txt
       - name: Install Linux smoke-test tools
         if: runner.os == 'Linux'
         run: |
@@ -36,13 +46,39 @@ jobs:
         env:
           ADB_PATH: /usr/bin/adb
           PYTHON_BIN: python
-        run: bash install.sh
-      - name: Smoke-test the Linux GUI without an Android device
+        run: |
+          bash -n install.sh launch_gui.sh
+          bash install.sh
+      - name: Install through Windows launcher setup
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $adb = Join-Path $env:ANDROID_HOME 'platform-tools\adb.exe'
+          if (-not (Test-Path -LiteralPath $adb)) { throw "Android SDK ADB executable missing on runner" }
+          $env:ADB_PATH = $adb
+          cmd /d /c install.bat
+          exit $LASTEXITCODE
+      - name: Smoke-test Linux desktop launcher
         if: runner.os == 'Linux'
         run: xvfb-run -a bash launch_gui.sh --smoke-test
-      - name: Install test dependencies
-        run: python -m pip install -r requirements-dev.txt
-      - name: Compile Python sources
-        run: python -m compileall -q Src tests
-      - name: Run tests
-        run: python -m pytest -q
+      - name: Smoke-test Windows desktop launcher
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: call launch_gui.bat --smoke-test
+      - name: Test installed Linux environment
+        if: runner.os == 'Linux'
+        run: xvfb-run -a .bot_env/bin/python scripts/verify.py
+      - name: Test installed Windows environment
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: .bot_env\Scripts\python.exe scripts\verify.py
+      - name: Upload coverage and test results
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: reports-${{ matrix.os }}-py${{ matrix.python-version }}
+          path: |
+            coverage.xml
+            coverage.json
+            junit.xml
+          if-no-files-found: warn

@@ -1,0 +1,3 @@
+-r requirements.txt
+pytest>=8.4,<9
+pytest-cov>=7.1,<8

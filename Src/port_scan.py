@@ -118,6 +118,9 @@ def get_device() -> str | None:
             "RUSHBOT_SCAN_PORT_RANGE must use START-END syntax, for example 48000-65000."
         ) from None
 
+    if not 1 <= start < end <= 65536:
+        raise ValueError("RUSHBOT_SCAN_PORT_RANGE requires 1 <= START < END <= 65536.")
+
     try:
         return scan_ports(target_ip, start, end)
     except AdbError as exc:

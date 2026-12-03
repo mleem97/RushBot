@@ -25,7 +25,16 @@ install.bat
 launch_gui.bat
 ```
 
-When ADB is missing and `winget` is available, `install.bat` installs the official scrcpy package. Scrcpy includes the required ADB dependency. You can instead install [Android SDK Platform Tools](https://developer.android.com/tools/releases/platform-tools) yourself or extract the official [scrcpy Windows release](https://github.com/Genymobile/scrcpy/blob/master/doc/windows.md) into `.scrcpy`.
+Install [Android SDK Platform Tools](https://developer.android.com/tools/releases/platform-tools)
+before running the installer. Both the installer and the GUI recognize
+`ADB_PATH`, the Android SDK directory, ADB on `PATH`, or a local `.scrcpy`
+folder. The installer does not install system packages or change your PATH.
+
+To check the Windows GUI without connecting Android:
+
+```bat
+launch_gui.bat --smoke-test
+```
 
 ### Linux
 
@@ -108,16 +117,31 @@ scrcpy --serial emulator-5554 --no-audio
 
 `requirements.txt` pins a tested runtime set for reproducible Windows and Linux installations. NumPy stays on the newest release line that still supports Python 3.11. `requirements-dev.txt` adds Jupyter, Matplotlib, and pytest.
 
-## Development
+## Development and quality checks
+
+After running the platform installer, use the same verifier as CI:
 
 ```bash
-python -m pip install -r requirements-dev.txt
-python -m compileall -q Src tests
-python -m pytest -q
+.bot_env/bin/python scripts/verify.py                   # Linux
+xvfb-run -a .bot_env/bin/python scripts/verify.py        # Linux without a desktop
 ```
 
-GitHub Actions runs these checks on Windows and Linux with Python 3.11 and 3.13,
-and on Linux with Python 3.14. Linux jobs also check that the GUI opens in Xvfb.
+```bat
+.bot_env\Scripts\python.exe scripts\verify.py          rem Windows
+```
+
+The verifier installs the test extras, checks installed dependencies, compiles
+sources/tests, and runs pytest with branch-aware coverage. It prints missing
+lines/branches, produces JUnit and XML/JSON coverage reports, and enforces a
+75% repository floor. The ADB adapter, device discovery and GUI have their own
+floors (80%, 90% and 85%, respectively). These floors prevent regressions; they
+are not claims of complete behavioral coverage.
+
+CI tests installation, desktop launch and the installed environment on Linux and
+Windows. Tests use synthetic frames and simulated ADB devices, not a live game.
+Without a display, pytest skips the real Tk test (CI uses Xvfb on Linux). A manual
+Android acceptance test is separate: verify an authorized target with
+`adb devices -l`, open the GUI, check capture, and observe a permitted test session.
 
 ## Configuration
 
