@@ -88,7 +88,7 @@ def bot_loop(bot, info_event):
     bot.logger.debug("Bot mainloop started")
 
     while not bot.bot_stop:
-        output = bot.battle_screen(start=False)
+        output = bot.battle_screen(start=False, pve=user_pve)
         if output[1] == "fighting":
             watch_ad = True
             wait = 0

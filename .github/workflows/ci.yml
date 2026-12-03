@@ -1,4 +1,4 @@
-name: Cross-platform CI
+name: RushBot Pre-Deploy
 
 on:
   push:
@@ -6,18 +6,42 @@ on:
       - main
       - fix/**
   pull_request:
+  merge_group:
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: rushbot-ci-${{ github.workflow }}-${{ github.ref }}
+  group: rushbot-ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  package:
+    name: Build candidate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - name: Validate shell entry points
+        run: |
+          bash -n install.sh
+          bash -n launch_gui.sh
+      - name: Archive the exact checked-out Git tree
+        run: |
+          mkdir -p dist
+          git archive --format=zip --prefix="RushBot Candidate/" -o dist/rushbot.zip HEAD
+          cd dist
+          sha256sum rushbot.zip > rushbot.zip.sha256
+      - uses: actions/upload-artifact@v6
+        with:
+          name: candidate
+          path: dist/rushbot.zip*
+          if-no-files-found: error
+
   test:
-    name: ${{ matrix.os }} / Python ${{ matrix.python-version }}
+    name: Validate candidate / ${{ matrix.os }} / Python ${{ matrix.python-version }}
+    needs: package
     strategy:
       fail-fast: false
       matrix:
@@ -27,15 +51,24 @@ jobs:
           - os: ubuntu-24.04
             python-version: "3.14"
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
-
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: RushBot Candidate
     steps:
-      - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python-version }}
-          cache: pip
-          cache-dependency-path: requirements*.txt
+      - uses: actions/download-artifact@v7
+        with:
+          name: candidate
+          path: candidate-files
+      - name: Verify the candidate digest and unpack
+        working-directory: .
+        shell: bash
+        run: |
+          python -c "from hashlib import sha256; from pathlib import Path; archive = Path('candidate-files/rushbot.zip'); expected = archive.with_suffix('.zip.sha256').read_text().split()[0]; raise SystemExit(sha256(archive.read_bytes()).hexdigest() != expected)"
+          python -m zipfile -e candidate-files/rushbot.zip .
       - name: Install Linux smoke-test tools
         if: runner.os == 'Linux'
         run: |
@@ -46,9 +79,7 @@ jobs:
         env:
           ADB_PATH: /usr/bin/adb
           PYTHON_BIN: python
-        run: |
-          bash -n install.sh launch_gui.sh
-          bash install.sh
+        run: bash install.sh
       - name: Install through Windows launcher setup
         if: runner.os == 'Windows'
         shell: pwsh
@@ -78,8 +109,23 @@ jobs:
         with:
           name: reports-${{ matrix.os }}-py${{ matrix.python-version }}
           path: |
-            coverage.xml
-            coverage.json
-            junit.xml
-            bandit.json
+            RushBot Candidate/coverage.xml
+            RushBot Candidate/coverage.json
+            RushBot Candidate/junit.xml
+            RushBot Candidate/bandit.json
           if-no-files-found: warn
+
+  gate:
+    name: Pre-deploy gate
+    if: always()
+    needs: [package, test]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require artifact build and every matrix job to pass
+        env:
+          PACKAGE_RESULT: ${{ needs.package.result }}
+          TEST_RESULT: ${{ needs.test.result }}
+        run: |
+          printf 'Build: %s\nValidation: %s\n' "$PACKAGE_RESULT" "$TEST_RESULT"
+          test "$PACKAGE_RESULT" = success && test "$TEST_RESULT" = success

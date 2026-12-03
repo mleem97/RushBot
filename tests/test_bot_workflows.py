@@ -20,6 +20,7 @@ def bot(monkeypatch):
     monkeypatch.setattr(core.time, "sleep", lambda _: None)
     value = core.Bot.__new__(core.Bot)
     value.logger = Mock()
+    value.bot_stop = False
     value.adb_device = Mock()
     value.get_current_icons = Mock()
     value.click_button = Mock()
@@ -471,3 +472,40 @@ def test_core_does_not_attempt_merge_when_no_pair_available(bot, monkeypatch):
     _, _, candidates, merged, info = bot.try_merge(merge_target="demon_hunter.png")
     assert candidates.empty and merged is None and info == "Merging high level!"
     bot.swipe.assert_not_called()
+
+
+@pytest.mark.parametrize("start", [False, True])
+def test_coop_screen_never_backs_out_of_detected_dungeon(bot, start):
+    snapshot = buttons("dungeon_page.png", "back_button.png")
+    bot.get_current_icons.return_value = snapshot
+    result, state = bot.battle_screen(start=start, pve=True, floor=8)
+    assert result is snapshot and state == "dungeon"
+    bot.click_button.assert_not_called()
+    bot.key_input.assert_not_called()
+    if start:
+        bot.play_dungeon.assert_called_once_with(floor=8)
+    else:
+        bot.play_dungeon.assert_not_called()
+
+
+def test_coop_waits_for_dungeon_after_animation(bot):
+    bot.get_current_icons.side_effect = [
+        buttons(), buttons("home_screen.png"), buttons("dungeon_page.png"),
+        buttons("chapter_2.png"), buttons("fighting.png"),
+    ]
+    bot.swipe = Mock()
+    bot.click = Mock()
+    core.Bot.play_dungeon(bot, floor=5)
+    assert bot.get_current_icons.call_count == 5
+    assert (50, 925) in [tuple(c.args[0]) for c in bot.click_button.call_args_list]
+
+
+def test_coop_wait_is_bounded_and_can_cancel(bot):
+    bot.get_current_icons.return_value = buttons()
+    core.Bot.play_dungeon(bot, floor=5)
+    assert bot.get_current_icons.call_count == 5
+    bot.logger.warning.assert_called_once()
+    bot.bot_stop = True
+    core.Bot.play_dungeon(bot, floor=5)
+    assert bot.get_current_icons.call_count == 5
+    bot.click_button.assert_not_called()

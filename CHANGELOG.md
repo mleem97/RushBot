@@ -3,6 +3,8 @@
 ## [Unreleased]
 
 ### Fixed
+- Wait briefly for the Co-op transition before choosing a floor and avoid
+  exiting a recognized dungeon screen through its Back button.
 
 - Make the Linux installer and runtime agree on where to find ADB, including
   explicit executable paths and Android SDK directories.
@@ -14,6 +16,8 @@
   and desktop smoke test in the cross-platform workflow.
 
 ### Added
+- Build a checksummed pre-deploy candidate from the checked-out Git tree, install
+  and test that exact archive on Linux and Windows, and expose one required gate.
 
 - Verify dependency consistency, Python syntax, and branch-aware coverage in
   the environment created by the platform installer; publish per-job reports.

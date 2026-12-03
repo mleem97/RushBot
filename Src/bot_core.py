@@ -456,58 +456,67 @@ class Bot:
         next_chapter = f'chapter_{int(np.ceil((floor+1)/3))}.png'
         self.logger.debug(f'Looking for target chapter: {target_chapter}, next chapter: {next_chapter}')
         pos = np.array([0, 0])
-        avail_buttons = self.get_current_icons(available=True)
-        # Check if on dungeon page
-        if (avail_buttons['icon'] == 'dungeon_page.png').any():
-            # Swipe to the top
-            [self.swipe([0, 0], [2, 0]) for i in range(14)]
-            self.click(30, 600, 5)  # stop scroll and scan screen for buttons
-            # Keep swiping until floor is found
-            expanded = 0
-            for i in range(10):
-                # Scan screen for buttons
-                avail_buttons = self.get_current_icons(available=True)
-                available_chapters = [icon for icon in avail_buttons['icon'] if 'chapter_' in icon]
-                self.logger.debug(f'Iteration {i}: Available chapters: {available_chapters}')
-                # Look for correct chapter
-                if (avail_buttons['icon'] == target_chapter).any():
-                    pos = get_button_pos(avail_buttons, target_chapter)
-                    self.logger.info(f'Found target chapter {target_chapter} at position {pos}')
-                    if not expanded:
-                        expanded = 1
-                        self.click_button(pos + [500, 90])
-                    # check button is near top of screen
-                    if pos[1] < 550 and floor % 3 != 0:
-                        # Stop scrolling when chapter is near top
-                        break
-                elif (avail_buttons['icon'] == next_chapter).any() and floor % 3 == 0:
-                    pos = get_button_pos(avail_buttons, next_chapter)
-                    self.logger.info(f'Found next chapter {next_chapter} at position {pos}')
-                    # Stop scrolling if the next chapter is found and last floor of chapter is chosen
+        # Co-op may still be animating when the first capture completes.
+        for attempt in range(5):
+            if self.bot_stop:
+                return
+            avail_buttons = self.get_current_icons(available=True)
+            if (avail_buttons['icon'] == 'dungeon_page.png').any():
+                break
+            if attempt < 4:
+                time.sleep(0.5)
+        else:
+            self.logger.warning('Co-op screen was not recognized; no floor selected')
+            return
+        # Swipe to the top
+        [self.swipe([0, 0], [2, 0]) for i in range(14)]
+        self.click(30, 600, 5)  # stop scroll and scan screen for buttons
+        # Keep swiping until floor is found
+        expanded = 0
+        for i in range(10):
+            # Scan screen for buttons
+            avail_buttons = self.get_current_icons(available=True)
+            available_chapters = [icon for icon in avail_buttons['icon'] if 'chapter_' in icon]
+            self.logger.debug(f'Iteration {i}: Available chapters: {available_chapters}')
+            # Look for correct chapter
+            if (avail_buttons['icon'] == target_chapter).any():
+                pos = get_button_pos(avail_buttons, target_chapter)
+                self.logger.info(f'Found target chapter {target_chapter} at position {pos}')
+                if not expanded:
+                    expanded = 1
+                    self.click_button(pos + [500, 90])
+                # check button is near top of screen
+                if pos[1] < 550 and floor % 3 != 0:
+                    # Stop scrolling when chapter is near top
                     break
-                # Contiue to swiping to find correct chapter
-                [self.swipe([2, 0], [0, 0]) for i in range(2)]
-                self.click(30, 600)  # stop scroll
+            elif (avail_buttons['icon'] == next_chapter).any() and floor % 3 == 0:
+                pos = get_button_pos(avail_buttons, next_chapter)
+                self.logger.info(f'Found next chapter {next_chapter} at position {pos}')
+                # Stop scrolling if the next chapter is found and last floor of chapter is chosen
+                break
+            # Contiue to swiping to find correct chapter
+            [self.swipe([2, 0], [0, 0]) for i in range(2)]
+            self.click(30, 600)  # stop scroll
 
-            # Click play floor if found
-            if not (pos == np.array([0, 0])).any():
-                self.logger.info(f'Clicking floor {floor} for chapter at position {pos}')
-                if floor % 3 == 0:
-                    self.click_button(pos + [30, -460])
-                elif floor % 3 == 1:
-                    self.click_button(pos + [30, 485])
-                elif floor % 3 == 2:
-                    self.click_button(pos + [30, 885])
-                self.click_button((500, 600))
-                for i in range(10):
-                    time.sleep(2)
-                    avail_buttons = self.get_current_icons(available=True)
-                    # Look for correct chapter
-                    self.logger.info(f'Waiting for match to start {i}')
-                    if avail_buttons['icon'].isin(['back_button.png', 'fighting.png']).any():
-                        break
-            else:
-                self.logger.error(f'Could not find chapter for floor {floor}. Target: {target_chapter}, Next: {next_chapter}')
+        # Click play floor if found
+        if not (pos == np.array([0, 0])).any():
+            self.logger.info(f'Clicking floor {floor} for chapter at position {pos}')
+            if floor % 3 == 0:
+                self.click_button(pos + [30, -460])
+            elif floor % 3 == 1:
+                self.click_button(pos + [30, 485])
+            elif floor % 3 == 2:
+                self.click_button(pos + [30, 885])
+            self.click_button((500, 600))
+            for i in range(10):
+                time.sleep(2)
+                avail_buttons = self.get_current_icons(available=True)
+                # Look for correct chapter
+                self.logger.info(f'Waiting for match to start {i}')
+                if avail_buttons['icon'].isin(['back_button.png', 'fighting.png']).any():
+                    break
+        else:
+            self.logger.error(f'Could not find chapter for floor {floor}. Target: {target_chapter}, Next: {next_chapter}')
 
     # Locate game home screen and try to start fight is chosen
     def battle_screen(self, start=False, pve=True, floor=5):
@@ -520,7 +529,11 @@ class Bot:
             if (df['icon'] == 'friend_menu.png').any():
                 self.click_button(np.array([100, 600]))
                 return df, 'friend_menu'
-            # Start pvp if homescreen
+            if pve and (df['icon'] == 'dungeon_page.png').any():
+                if start:
+                    self.play_dungeon(floor=floor)
+                return df, 'dungeon'
+            # Start a match if on the home screen.
             if (df['icon'] == 'home_screen.png').any() and (df['icon'] == 'battle_icon.png').any():
                 if pve and start:
                     # Add a 500 pixel offset for PvE button
