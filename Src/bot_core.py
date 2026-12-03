@@ -10,7 +10,6 @@ import numpy as np
 import pandas as pd
 import logging
 import subprocess
-from subprocess import Popen, DEVNULL
 from pathlib import Path
 
 import cv2
@@ -76,7 +75,7 @@ class Bot:
                 '--window-height', '450'
             ]
             
-            self.scrcpy_process = Popen(cmd, stdout=DEVNULL, stderr=DEVNULL)
+            self.scrcpy_process = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)  # No shell; explicit executable and arguments.  # nosec B603
             self.logger.info('Started scrcpy process for screen mirroring')
             time.sleep(2)  # Give scrcpy time to start
             return True

@@ -2,7 +2,7 @@
 from pathlib import Path
 import os
 import shutil
-import subprocess
+import subprocess  # Local launchers use argument arrays.  # nosec B404
 import sys
 
 import pytest
@@ -23,7 +23,7 @@ def checkout(tmp_path):
 
 def test_installer_reports_missing_configured_python(checkout, tmp_path):
     env = dict(os.environ, PYTHON_BIN=str(tmp_path / "missing-python"))
-    result = subprocess.run(["bash", str(checkout / "install.sh")], cwd=tmp_path,
+    result = subprocess.run(["bash", str(checkout / "install.sh")], cwd=tmp_path,  # Fixed local verification command.  # nosec B603,B607
                             env=env, text=True, capture_output=True, timeout=10)
     assert result.returncode == 1
     assert "Python 3 was not found" in result.stderr
@@ -53,20 +53,20 @@ fi
     trace = tmp_path / "trace"
     env = dict(os.environ, ADB_PATH=str(adb), PYTHON_BIN=str(shim),
                TRACE_FILE=str(trace), REAL_PYTHON=sys.executable)
-    result = subprocess.run(["bash", str(checkout / "install.sh")], cwd=tmp_path,
+    result = subprocess.run(["bash", str(checkout / "install.sh")], cwd=tmp_path,  # Fixed local verification command.  # nosec B603,B607
                             env=env, text=True, capture_output=True, timeout=20)
     assert result.returncode == 0, result.stderr
     assert f"ADB: {adb}" in result.stdout
     assert trace.read_text().splitlines() == [str(checkout), "-m", "pip", "install", "-r", "requirements.txt"]
 
-    result = subprocess.run(["bash", str(checkout / "launch_gui.sh"), "--smoke-test"],
+    result = subprocess.run(["bash", str(checkout / "launch_gui.sh"), "--smoke-test"],  # Fixed local verification command.  # nosec B603,B607
                             cwd=tmp_path, env=env, text=True, capture_output=True, timeout=10)
     assert result.returncode == 7
     assert trace.read_text().splitlines()[-3:] == [str(checkout), "Src/gui.py", "--smoke-test"]
 
 
 def test_launcher_explains_missing_environment(checkout):
-    result = subprocess.run(["bash", str(checkout / "launch_gui.sh")], text=True,
+    result = subprocess.run(["bash", str(checkout / "launch_gui.sh")], text=True,  # Fixed local verification command.  # nosec B603,B607
                             capture_output=True, timeout=10)
     assert result.returncode == 1
     assert "bash install.sh" in result.stderr

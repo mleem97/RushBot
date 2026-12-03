@@ -131,7 +131,8 @@ xvfb-run -a .bot_env/bin/python scripts/verify.py        # Linux without a deskt
 ```
 
 The verifier installs the test extras, checks installed dependencies, compiles
-sources/tests, and runs pytest with branch-aware coverage. It prints missing
+sources/tests, runs Ruff and a Bandit security check, and measures branch-aware
+coverage with pytest. It blocks high-severity Bandit findings. It prints missing
 lines/branches, produces JUnit and XML/JSON coverage reports, and enforces a
 75% repository floor. The ADB adapter, device discovery and GUI have their own
 floors (80%, 90% and 85%, respectively). These floors prevent regressions; they

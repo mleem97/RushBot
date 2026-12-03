@@ -26,3 +26,6 @@
   codes through to callers, without invoking a package manager.
 - Reject invalid port ranges and handle empty image-reference directories
   without crashing recognition.
+
+- Restore syntax lint and a security report in CI, with high-severity findings
+  blocking verification.

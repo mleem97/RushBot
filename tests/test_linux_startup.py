@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import os
-import subprocess
+import subprocess  # Local launchers use argument arrays.  # nosec B404
 import sys
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -87,7 +87,7 @@ def test_failed_gui_start_resets_running_state():
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux shell launcher")
 def test_launcher_reports_missing_display(tmp_path):
     env = {key: value for key, value in os.environ.items() if key != "DISPLAY"}
-    result = subprocess.run(
+    result = subprocess.run(  # Fixed local verification command.  # nosec B603,B607
         [sys.executable, str(ROOT / "Src" / "gui.py"), "--smoke-test"],
         cwd=tmp_path, env=env, capture_output=True, text=True, timeout=20,
     )

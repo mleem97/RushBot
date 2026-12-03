@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import sys
+from types import SimpleNamespace
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -57,11 +58,10 @@ def test_reports_missing_executable_and_optional_mirror(monkeypatch):
 
 
 def test_exec_out_preserves_bytes_and_argument_boundaries(monkeypatch):
-    import subprocess
     from unittest.mock import Mock
     import adb_backend as adb
     monkeypatch.setattr(adb, "find_adb", lambda: "/Android SDK/adb")
-    fake = Mock(return_value=subprocess.CompletedProcess([], 0, b"\x00\xff", b""))
+    fake = Mock(return_value=SimpleNamespace(returncode=0, stdout=b"\x00\xff", stderr=b""))
     monkeypatch.setattr(adb.subprocess, "run", fake)
     assert adb.AdbDevice("test serial").screencap() == b"\x00\xff"
     fake.assert_called_once_with(
@@ -71,27 +71,25 @@ def test_exec_out_preserves_bytes_and_argument_boundaries(monkeypatch):
 
 
 def test_handles_transport_errors(monkeypatch):
-    import subprocess
     import pytest
     from unittest.mock import Mock
     import adb_backend as adb
     monkeypatch.setattr(adb, "find_adb", lambda: "adb")
-    for exc in (OSError("cannot start adb"), subprocess.TimeoutExpired("adb", 1)):
+    for exc in (OSError("cannot start adb"), adb.subprocess.TimeoutExpired("adb", 1)):
         monkeypatch.setattr(adb.subprocess, "run", Mock(side_effect=exc))
         with pytest.raises(adb.AdbError, match="Failed to execute adb"):
             adb.run_adb(["devices"], timeout=1)
     for stdout, stderr, text in (("", "offline", True), ("offline", "", True), (b"\xff", b"", False), ("", "", True)):
-        monkeypatch.setattr(adb.subprocess, "run", Mock(return_value=subprocess.CompletedProcess([], 7, stdout, stderr)))
+        monkeypatch.setattr(adb.subprocess, "run", Mock(return_value=SimpleNamespace(returncode=7, stdout=stdout, stderr=stderr)))
         assert adb.run_adb(["devices"], text=text, check=False).returncode == 7
         with pytest.raises(adb.AdbError, match=r"adb command failed \(7\)"):
             adb.run_adb(["devices"], text=text)
 
 
 def test_device_filter_transport_and_input(monkeypatch):
-    import subprocess
     from unittest.mock import Mock, call
     import adb_backend as adb
-    fake = Mock(return_value=subprocess.CompletedProcess([], 0, "List of devices attached\nUSB device\none offline\n", ""))
+    fake = Mock(return_value=SimpleNamespace(returncode=0, stdout="List of devices attached\nUSB device\none offline\n", stderr=""))
     monkeypatch.setattr(adb, "run_adb", fake)
     assert adb.list_devices() == ["USB"]
     assert adb.list_devices(online_only=False) == ["USB", "one"]
@@ -111,7 +109,6 @@ def test_device_filter_transport_and_input(monkeypatch):
 
 
 def test_tcp_connect_checks_result(monkeypatch):
-    import subprocess
     from unittest.mock import Mock
     import adb_backend as adb
     for status, response, online in (
@@ -120,5 +117,5 @@ def test_tcp_connect_checks_result(monkeypatch):
         (0, "cannot connect", False),
         (1, "failed to connect", False),
     ):
-        monkeypatch.setattr(adb, "run_adb", Mock(return_value=subprocess.CompletedProcess([], status, response, "")))
+        monkeypatch.setattr(adb, "run_adb", Mock(return_value=SimpleNamespace(returncode=status, stdout=response, stderr="")))
         assert adb.connect("127.0.0.1:5555") is online

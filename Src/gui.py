@@ -8,7 +8,10 @@ import sys
 import threading
 from pathlib import Path
 from queue import Empty, Queue
-from tkinter import *
+from tkinter import (
+    BOTTOM, DISABLED, E, END, LEFT, NORMAL, NW, RIGHT, S, SE, SW, TOP, W, WORD,
+    Button, Checkbutton, Entry, Frame, IntVar, Label, TclError, Text, Tk,
+)
 
 import numpy as np
 
@@ -53,6 +56,19 @@ class RR_bot:
         )
         logger_feed.grid(row=0, sticky=S)
         self.logger = bot_logger.create_log_feed(logger_feed)
+        self.create_controls()
+
+        self.frames[0].pack(padx=0, pady=0, side=TOP, anchor=NW)
+        self.frames[1].pack(padx=10, pady=10, side=RIGHT, anchor=SE)
+        self.frames[2].pack(padx=10, pady=10, side=BOTTOM, anchor=SW)
+        self.frames[3].pack(padx=10, pady=10, side=LEFT, anchor=SW)
+        self.logger.debug("GUI started!")
+        self.root.after(50, self.refresh)
+        if smoke_test:
+            self.root.after(150, self.close)
+        self.root.mainloop()
+
+    def create_controls(self):
         Button(self.frames[2], text="Start Bot", command=self.start_command).grid(
             row=0, column=1, padx=10
         )
@@ -67,15 +83,6 @@ class RR_bot:
             fg="#000000",
         ).grid(row=0, column=3, padx=5)
 
-        self.frames[0].pack(padx=0, pady=0, side=TOP, anchor=NW)
-        self.frames[1].pack(padx=10, pady=10, side=RIGHT, anchor=SE)
-        self.frames[2].pack(padx=10, pady=10, side=BOTTOM, anchor=SW)
-        self.frames[3].pack(padx=10, pady=10, side=LEFT, anchor=SW)
-        self.logger.debug("GUI started!")
-        self.root.after(50, self.refresh)
-        if smoke_test:
-            self.root.after(150, self.close)
-        self.root.mainloop()
 
     def refresh(self):
         try:

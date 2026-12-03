@@ -318,15 +318,15 @@ def test_mirror_process_success_and_failed_launch(bot, monkeypatch):
     process.wait.return_value = 0
     bot.scrcpy_executable = "/sdk/scrcpy"
     bot.device = "test-serial"
-    monkeypatch.setattr(core, "Popen", Mock(return_value=process))
+    monkeypatch.setattr(core.subprocess, "Popen", Mock(return_value=process))
     assert bot.start_scrcpy()
-    assert core.Popen.call_args.args[0][:3] == ["/sdk/scrcpy", "--serial", "test-serial"]
+    assert core.subprocess.Popen.call_args.args[0][:3] == ["/sdk/scrcpy", "--serial", "test-serial"]
     bot.stop_scrcpy()
     assert bot.scrcpy_process is None
     process.terminate.assert_called_once()
     process.wait.assert_called_once_with(timeout=5)
 
-    monkeypatch.setattr(core, "Popen", Mock(side_effect=OSError("cannot open")))
+    monkeypatch.setattr(core.subprocess, "Popen", Mock(side_effect=OSError("cannot open")))
     assert not bot.start_scrcpy()
     assert bot.scrcpy_process is None
 

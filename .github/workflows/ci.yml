@@ -81,4 +81,5 @@ jobs:
             coverage.xml
             coverage.json
             junit.xml
+            bandit.json
           if-no-files-found: warn
