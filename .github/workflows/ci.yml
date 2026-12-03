@@ -1,31 +1,194 @@
-name: Cross-platform CI
+name: RushBot Pre-Deploy
 
 on:
   push:
-    branches: [main]
+    branches:
+      - main
+      - fix/**
   pull_request:
+  merge_group:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: rushbot-ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
+  package:
+    name: Build candidate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      sha256: ${{ steps.archive.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Validate shell entry points
+        run: |
+          bash -n install.sh
+          bash -n launch_gui.sh
+      - name: Archive the exact checked-out Git tree
+        id: archive
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          mkdir -p dist
+          git archive --format=zip --prefix="RushBot Candidate/" -o dist/rushbot.zip HEAD
+          cd dist
+          sha256sum rushbot.zip > rushbot.zip.sha256
+          read -r sha256 _ < rushbot.zip.sha256
+          printf 'sha256=%s\n' "$sha256" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        id: upload
+        with:
+          name: candidate
+          path: dist/rushbot.zip*
+          if-no-files-found: error
+
   test:
+    name: Validate candidate / ${{ matrix.os }} / Python ${{ matrix.python-version }}
+    needs: package
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
-        python-version: ["3.11", "3.13"]
+        os: [ubuntu-24.04, windows-latest]
+        python-version: ["3.11", "3.12", "3.13"]
+        include:
+          - os: ubuntu-24.04
+            python-version: "3.14"
     runs-on: ${{ matrix.os }}
-
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: RushBot Candidate
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
-          cache: pip
-      - name: Install dependencies
-        run: python -m pip install -r requirements-dev.txt
-      - name: Compile Python sources
-        run: python -m compileall -q Src tests
-      - name: Run tests
-        run: python -m pytest -q
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          artifact-ids: ${{ needs.package.outputs.artifact-id }}
+          merge-multiple: true
+          path: candidate-files
+      - name: Verify the candidate digest and unpack
+        working-directory: .
+        shell: bash
+        env:
+          EXPECTED_SHA256: ${{ needs.package.outputs.sha256 }}
+        run: |
+          python -c "import os; from hashlib import sha256; from pathlib import Path; archive = Path('candidate-files/rushbot.zip'); expected = archive.with_suffix('.zip.sha256').read_text().split()[0]; raise SystemExit(sha256(archive.read_bytes()).hexdigest() != expected or expected != os.environ['EXPECTED_SHA256'])"
+          python -m zipfile -e candidate-files/rushbot.zip .
+      - name: Install Linux smoke-test tools
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth adb
+      - name: Install through the Linux launcher setup
+        if: runner.os == 'Linux'
+        env:
+          ADB_PATH: /usr/bin/adb
+          PYTHON_BIN: python
+        run: bash install.sh
+      - name: Install through Windows launcher setup
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $adb = Join-Path $env:ANDROID_HOME 'platform-tools\adb.exe'
+          if (-not (Test-Path -LiteralPath $adb)) { throw "Android SDK ADB executable missing on runner" }
+          $env:ADB_PATH = $adb
+          cmd /d /c install.bat
+          exit $LASTEXITCODE
+      - name: Smoke-test Linux desktop launcher
+        if: runner.os == 'Linux'
+        run: xvfb-run -a bash launch_gui.sh --smoke-test
+      - name: Smoke-test Windows desktop launcher
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: call launch_gui.bat --smoke-test
+      - name: Test installed Linux environment
+        if: runner.os == 'Linux'
+        run: xvfb-run -a .bot_env/bin/python scripts/verify.py
+      - name: Test installed Windows environment
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: .bot_env\Scripts\python.exe scripts\verify.py
+      - name: Upload coverage and test results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: reports-${{ matrix.os }}-py${{ matrix.python-version }}
+          path: |
+            RushBot Candidate/coverage.xml
+            RushBot Candidate/coverage.json
+            RushBot Candidate/junit.xml
+            RushBot Candidate/bandit.json
+          if-no-files-found: warn
+
+  gate:
+    name: Pre-deploy gate
+    if: always()
+    needs: [package, test]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require artifact build and every matrix job to pass
+        env:
+          PACKAGE_RESULT: ${{ needs.package.result }}
+          TEST_RESULT: ${{ needs.test.result }}
+        run: |
+          printf 'Build: %s\nValidation: %s\n' "$PACKAGE_RESULT" "$TEST_RESULT"
+          test "$PACKAGE_RESULT" = success && test "$TEST_RESULT" = success
+
+  attest:
+    name: Verify and attest main candidate
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'mleem97/RushBot'
+    needs: [package, gate]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      attestations: write
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          artifact-ids: ${{ needs.package.outputs.artifact-id }}
+          merge-multiple: true
+          path: candidate-files
+      - name: Check that the signed ZIP is the exact tested candidate
+        env:
+          EXPECTED_SHA256: ${{ needs.package.outputs.sha256 }}
+        working-directory: candidate-files
+        run: |
+          sha256sum --strict -c rushbot.zip.sha256
+          read -r actual _ < <(sha256sum rushbot.zip)
+          test "$actual" = "$EXPECTED_SHA256"
+      - name: Attest the checked candidate
+        id: provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: candidate-files/rushbot.zip
+      - name: Verify provenance against the main workflow and exact source commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
+        run: |
+          test -s "$BUNDLE"
+          gh attestation verify candidate-files/rushbot.zip \
+            --bundle "$BUNDLE" --repo "$GITHUB_REPOSITORY" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/ci.yml" \
+            --source-ref refs/heads/main --source-digest "$GITHUB_SHA" \
+            --predicate-type https://slsa.dev/provenance/v1 --deny-self-hosted-runners
+          cp "$BUNDLE" candidate-files/rushbot.attestation.jsonl
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: verified-main-candidate
+          path: |
+            candidate-files/rushbot.zip
+            candidate-files/rushbot.zip.sha256
+            candidate-files/rushbot.attestation.jsonl
+          if-no-files-found: error

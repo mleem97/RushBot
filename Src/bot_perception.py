@@ -85,6 +85,8 @@ def get_color(filename: str | os.PathLike[str], crop: bool = False) -> np.ndarra
 
 
 def match_unit(filename, ref_colors, ref_units):
+    if len(ref_colors) == 0:
+        return ["empty.png", 2001]
     unit_colors = get_color(filename, crop=True)
     for color in unit_colors:
         mse = np.sum((ref_colors - color) ** 2, axis=1)
@@ -106,7 +108,7 @@ def grid_status(names, prev_grid=None):
         )
         grid_stats.append([*unit_guess, rank, rank_prob])
     grid_df = pd.DataFrame(grid_stats, columns=["unit", "u_prob", "rank", "r_prob"])
-    box_id = [[(index // 5) % 5, index % 5] for index in range(15)]
+    box_id = [[index // 5, index % 5] for index in range(len(grid_df))]
     grid_df.insert(0, "grid_pos", box_id)
     if prev_grid is not None:
         consistency = grid_df[["grid_pos", "unit", "rank"]] == prev_grid[

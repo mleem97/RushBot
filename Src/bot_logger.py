@@ -5,6 +5,7 @@ Enhanced logging with modern Python features and type hints
 from __future__ import annotations
 
 import logging
+from queue import Empty, SimpleQueue
 from tkinter import *
 import re
 from typing import Optional, Dict, Any, List, Union
@@ -16,12 +17,19 @@ class TextHandler(logging.StreamHandler):
     def __init__(self, textctrl):
         logging.StreamHandler.__init__(self)  # initialize parent
         self.textctrl = textctrl
+        self.messages = SimpleQueue()
+        self.textctrl.after(50, self._drain)
         # Load color map
         self.ansi_color_fg = {39: 'foreground default'}
         self.ansi_color_bg = {49: 'background default'}
-        self.ansi_colors_dark = ['black', 'red', 'green', 'yellow', 'royal blue', 'magenta', 'cyan', 'light gray']
+        # Hex colors work without the platform's X11 color-name database.
+        self.ansi_colors_dark = [
+            '#000000', '#ff0000', '#008000', '#ffff00', '#4169e1', '#ff00ff',
+            '#00ffff', '#d3d3d3',
+        ]
         self.ansi_colors_light = [
-            'dark gray', 'tomato', 'light green', 'light goldenrod', 'light blue', 'pink', 'light cyan', 'white'
+            '#a9a9a9', '#ff6347', '#90ee90', '#eedc82', '#add8e6', '#ffc0cb',
+            '#e0ffff', '#ffffff',
         ]
         # regular expressionto find ansi codes in string
         self.ansi_regexp = re.compile(r"\x1b\[((\d+;)*\d+)m")
@@ -40,15 +48,20 @@ class TextHandler(logging.StreamHandler):
             self.textctrl.tag_configure('background ' + col_light, background=col_light)
 
     def emit(self, record):
-        msg = self.format(record)
-        self.textctrl.config(state="normal")
-        self.insert_ansi(msg, ''
-                         "end")
-        #self.textctrl.insert("end", "\n")
-        self.flush()
-        # scroll to the bottom
-        self.textctrl.see("end")
-        self.textctrl.config(state="disabled")
+        self.messages.put(self.format(record))
+
+    def _drain(self):
+        # Tk calls belong to the GUI thread, never the Android worker.
+        for _ in range(100):
+            try:
+                msg = self.messages.get_nowait()
+            except Empty:
+                break
+            self.textctrl.config(state="normal")
+            self.insert_ansi(msg, "end")
+            self.textctrl.see("end")
+            self.textctrl.config(state="disabled")
+        self.textctrl.after(50, self._drain)
 
     # Functions to color messages according to utf-8 color codes set by formatter
     def insert_ansi(self, txt, index="insert"):
@@ -75,13 +88,13 @@ class TextHandler(logging.StreamHandler):
                 for tag in tuple(opened_tags):
                     if tag.startswith('foreground'):
                         self.textctrl.tag_add(tag, opened_tags[tag], code_index)
-                        opened_tags.remove(tag)
+                        del opened_tags[tag]
                 opened_tags[self.ansi_color_fg[code]] = code_index
             elif code in self.ansi_color_bg:  # open background color tag (and close previously opened one if any)
                 for tag in tuple(opened_tags):
                     if tag.startswith('background'):
                         self.textctrl.tag_add(tag, opened_tags[tag], code_index)
-                        opened_tags.remove(tag)
+                        del opened_tags[tag]
                 opened_tags[self.ansi_color_bg[code]] = code_index
 
         def find_ansi(line_txt, line_nb, char_offset):
@@ -110,18 +123,18 @@ class CustomFormatter(logging.Formatter):
     red = "\x1b[31;20m"
     bold_red = "\x1b[31;1m"
     reset = "\x1b[0m"
-    format = '[%(asctime)s] %(message)s'
+    format_string = '[%(asctime)s] %(message)s'
 
     FORMATS = {
-        logging.DEBUG: blue + format + reset,
-        logging.INFO: grey + format + reset,
-        logging.WARNING: yellow + format + reset,
-        logging.ERROR: red + format + reset,
-        logging.CRITICAL: bold_red + format + reset
+        logging.DEBUG: blue + format_string + reset,
+        logging.INFO: grey + format_string + reset,
+        logging.WARNING: yellow + format_string + reset,
+        logging.ERROR: red + format_string + reset,
+        logging.CRITICAL: bold_red + format_string + reset
     }
 
     def format(self, record):
-        log_fmt = self.FORMATS.get(record.levelno)
+        log_fmt = self.FORMATS.get(record.levelno, self.format_string)
         formatter = logging.Formatter(log_fmt, "%H:%M")
         return formatter.format(record)
 

@@ -7,7 +7,7 @@ units/
 .scrcpy
 machine_learning
 screens
-bot_feed_emulator-5554.png
+bot_feed_*.png
 Src/old_functions.py
 bot_feed.png
 RR_bot.log
@@ -18,3 +18,10 @@ config.ini
 .github/prompts
 *instructions.md
 *.prompt.md
+
+.coverage
+coverage.xml
+coverage.json
+junit.xml
+htmlcov/
+bandit.json

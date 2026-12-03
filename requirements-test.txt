@@ -1,0 +1,5 @@
+-r requirements.txt
+pytest>=8.4,<9
+pytest-cov>=7.1,<8
+ruff==0.17.6
+bandit==1.9.4

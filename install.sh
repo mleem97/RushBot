@@ -26,26 +26,23 @@ if ! "$PYTHON_BIN" -c "import tkinter" >/dev/null 2>&1; then
   exit 1
 fi
 
-if ! command -v adb >/dev/null 2>&1 && [[ ! -x "$ROOT_DIR/.scrcpy/adb" ]]; then
-  cat >&2 <<'EOF'
-ADB was not found. Install Android SDK Platform Tools, then rerun this script:
-  Debian/Ubuntu: sudo apt install adb
-  Fedora:        sudo dnf install android-tools
-  Arch Linux:    sudo pacman -S android-tools
+# Use the same ADB lookup as the application, including SDK paths and ADB_PATH.
+ADB_PATH_VALUE="$("$PYTHON_BIN" -c '
+import sys
+sys.path.insert(0, "Src")
+from adb_backend import find_adb
 
-Alternatively, download Google's current Linux Platform Tools and set ADB_PATH.
-EOF
+try:
+    print(find_adb())
+except FileNotFoundError as exc:
+    raise SystemExit(str(exc)) from None
+')" || exit 1
+
+if ! "$PYTHON_BIN" -m venv .bot_env; then
+  echo "Could not create the virtual environment. On Debian/Ubuntu install python3-venv (or pythonX.Y-venv for your chosen PYTHON_BIN)." >&2
   exit 1
 fi
-
-"$PYTHON_BIN" -m venv .bot_env
-.bot_env/bin/python -m pip install --upgrade pip setuptools wheel
 .bot_env/bin/python -m pip install -r requirements.txt
-
-ADB_PATH_VALUE="$(command -v adb || true)"
-if [[ -z "$ADB_PATH_VALUE" && -x "$ROOT_DIR/.scrcpy/adb" ]]; then
-  ADB_PATH_VALUE="$ROOT_DIR/.scrcpy/adb"
-fi
 
 echo "Installation complete."
 echo "ADB: $ADB_PATH_VALUE"
